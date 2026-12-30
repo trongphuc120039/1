@@ -1,0 +1,411 @@
+--[[
+    TPHUC NO1 v12 — Fixed UI for Delta Mobile
+--]]
+
+local Players      = game:GetService("Players")
+local Workspace    = game:GetService("Workspace")
+local RunService   = game:GetService("RunService")
+local UserInput    = game:GetService("UserInputService")
+local CoreGui      = game:GetService("CoreGui")
+local Replicated   = game:GetService("ReplicatedStorage")
+local LocalPlayer  = Players.LocalPlayer
+
+local NAME = "Tphuc no1 v12"
+
+local w = 0
+while not game:IsLoaded() and w < 30 do task.wait(0.5); w = w + 0.5 end
+print("["..NAME.."] Game loaded")
+
+local State = {
+    AutoFarm = false, AutoAttack = true, AutoSkills = false,
+    AutoNearbyFarm = false, NearbyRadius = 300, ESP = false,
+    BossFarm = { Enabled = false, Target = "Katakuri", AutoSkills = true },
+    PVP = { Enabled = false, AutoSkills = true, SnapCamera = true,
+            SnapToTarget = false, Distance = 120, SkillRange = 60,
+            TeamCheck = true, _lastAttack = 0, _lastSkill = 0 },
+    AutoCollectFruit = false, AutoLevel3000 = false,
+    Noclip = false, Speed = 16, Jump = 50,
+    AutoRejoin = false, BlackScreen = false,
+    Radius = 300, Cooldown = 0.3, SkillCooldown = 0.5,
+    _lastAttack = 0, _lastSkill = 0, _skillIndex = 0,
+    _enemies = {}, _espParts = {}, _connections = {},
+}
+
+local function log(m) print("["..NAME.."] "..tostring(m)) end
+local function addConn(c) table.insert(State._connections, c); return c end
+
+local function getChar()
+    local c = LocalPlayer.Character
+    if not c then return nil, nil end
+    return c:FindFirstChild("HumanoidRootPart"), c:FindFirstChildOfClass("Humanoid")
+end
+
+local function pressKey(keyCode)
+    pcall(function()
+        if keypress and keyrelease then
+            keypress(keyCode.Name)
+            task.wait(0.05)
+            keyrelease(keyCode.Name)
+        else
+            game:GetService("VirtualInputManager"):SendKeyEvent(true, keyCode, false, game)
+            task.wait(0.05)
+            game:GetService("VirtualInputManager"):SendKeyEvent(false, keyCode, false, game)
+        end
+    end)
+end
+
+local SKILL_CODES = { Enum.KeyCode.Z, Enum.KeyCode.X, Enum.KeyCode.C, Enum.KeyCode.V, Enum.KeyCode.F }
+
+local function equipFirstTool()
+    local char = LocalPlayer.Character
+    if not char then return end
+    if char:FindFirstChildOfClass("Tool") then return end
+    local bp = LocalPlayer:FindFirstChild("Backpack")
+    local t = bp and bp:FindFirstChildOfClass("Tool")
+    if t then pcall(function() char.Humanoid:EquipTool(t) end) end
+end
+
+local function tryAttack(enemy)
+    local char = LocalPlayer.Character
+    if not char then return end
+    equipFirstTool()
+    local tool = char:FindFirstChildOfClass("Tool")
+    if tool then pcall(function() tool:Activate() end); return end
+    if mouse1click then pcall(function() mouse1click() end) end
+end
+
+local function castSkill()
+    equipFirstTool()
+    State._skillIndex = State._skillIndex % #SKILL_CODES + 1
+    pressKey(SKILL_CODES[State._skillIndex])
+end
+
+local function registerEnemy(m)
+    if m == LocalPlayer.Character then return end
+    if m:IsA("Model") and m:FindFirstChildOfClass("Humanoid") and m:FindFirstChild("HumanoidRootPart") then
+        State._enemies[m] = true
+    end
+end
+for _, v in ipairs(Workspace:GetChildren()) do registerEnemy(v) end
+addConn(Workspace.ChildAdded:Connect(registerEnemy))
+addConn(Workspace.ChildRemoved:Connect(function(m) State._enemies[m] = nil end))
+
+local function getNearbyEnemies(radius)
+    local root = getChar()
+    if not root then return {} end
+    local list = {}
+    for model in pairs(State._enemies) do
+        if model.Parent then
+            local hum = model:FindFirstChildOfClass("Humanoid")
+            local hrp = model:FindFirstChild("HumanoidRootPart")
+            if hum and hrp and hum.Health > 0 then
+                local d = (root.Position - hrp.Position).Magnitude
+                if d <= radius then table.insert(list, { model = model, dist = d }) end
+            end
+        else State._enemies[model] = nil end
+    end
+    table.sort(list, function(a, b) return a.dist < b.dist end)
+    return list
+end
+
+-- LOOPS
+addConn(RunService.Heartbeat:Connect(function()
+    if not State.AutoNearbyFarm then return end
+    if State.PVP.Enabled or State.BossFarm.Enabled then return end
+    local root, hum = getChar()
+    if not root or not hum or hum.Health <= 0 then return end
+    local list = getNearbyEnemies(State.NearbyRadius)
+    if #list == 0 then return end
+    local target = list[1].model
+    local ehrp = target:FindFirstChild("HumanoidRootPart")
+    if not ehrp then return end
+    pcall(function() root.CFrame = ehrp.CFrame * CFrame.new(0, 3, 0) end)
+    if tick() - State._lastAttack >= State.Cooldown then
+        State._lastAttack = tick(); tryAttack(target)
+    end
+    if tick() - State._lastSkill >= State.SkillCooldown then
+        State._lastSkill = tick(); castSkill()
+    end
+end))
+
+addConn(RunService.Heartbeat:Connect(function()
+    if not State.AutoFarm then return end
+    if State.PVP.Enabled or State.BossFarm.Enabled or State.AutoNearbyFarm then return end
+    local root, hum = getChar()
+    if not root or not hum or hum.Health <= 0 then return end
+    local list = getNearbyEnemies(State.Radius)
+    if #list == 0 then return end
+    local target = list[1].model
+    local ehrp = target:FindFirstChild("HumanoidRootPart")
+    if not ehrp then return end
+    pcall(function() root.CFrame = ehrp.CFrame * CFrame.new(0, 3, 0) end)
+    if tick() - State._lastAttack >= State.Cooldown then
+        State._lastAttack = tick(); tryAttack(target)
+    end
+end))
+
+addConn(RunService.Heartbeat:Connect(function()
+    if not State.AutoSkills then return end
+    if State.PVP.Enabled or State.BossFarm.Enabled or State.AutoNearbyFarm then return end
+    if tick() - State._lastSkill < State.SkillCooldown then return end
+    State._lastSkill = tick(); castSkill()
+end))
+
+addConn(RunService.Stepped:Connect(function()
+    if not State.Noclip then return end
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, p in ipairs(char:GetDescendants()) do
+        if p:IsA("BasePart") then p.CanCollide = false end
+    end
+end))
+
+addConn(RunService.Heartbeat:Connect(function()
+    local _, hum = getChar()
+    if hum then
+        if math.abs(hum.WalkSpeed - State.Speed) > 0.5 then hum.WalkSpeed = State.Speed end
+        if math.abs(hum.JumpPower - State.Jump) > 0.5 then hum.JumpPower = State.Jump end
+    end
+end))
+
+-- ==========================================================
+-- UI (FIXED FOR DELTA MOBILE)
+-- ==========================================================
+local function buildUI()
+    local ok, err = pcall(function()
+        log("UI step 1: ScreenGui")
+        local gui = Instance.new("ScreenGui")
+        gui.Name = "TphucNo1_GUI"
+        gui.ResetOnSpawn = false
+        gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+        gui.DisplayOrder = 100
+        local parentOk = pcall(function()
+            gui.Parent = (gethui and gethui()) or CoreGui or LocalPlayer:WaitForChild("PlayerGui")
+        end)
+        if not parentOk or not gui.Parent then
+            gui.Parent = LocalPlayer:WaitForChild("PlayerGui")
+        end
+
+        log("UI step 2: main frame")
+        local main = Instance.new("Frame")
+        main.Size = UDim2.new(0, 420, 0, 560)
+        main.Position = UDim2.new(0, 20, 0, 20)
+        main.BackgroundColor3 = Color3.fromRGB(24, 26, 36)
+        main.BorderSizePixel = 0
+        main.Parent = gui
+        Instance.new("UICorner", main).CornerRadius = UDim.new(0, 12)
+
+        log("UI step 3: titleBar")
+        local titleBar = Instance.new("Frame")
+        titleBar.Size = UDim2.new(1, 0, 0, 44)
+        titleBar.BackgroundColor3 = Color3.fromRGB(32, 34, 48)
+        titleBar.BorderSizePixel = 0
+        titleBar.Parent = main
+        Instance.new("UICorner", titleBar).CornerRadius = UDim.new(0, 12)
+
+        local title = Instance.new("TextLabel")
+        title.Size = UDim2.new(1, -60, 1, 0)
+        title.Position = UDim2.new(0, 12, 0, 0)
+        title.BackgroundTransparency = 1
+        title.Text = "TPHUC NO1 v12"
+        title.TextColor3 = Color3.fromRGB(245, 175, 45)
+        title.Font = Enum.Font.GothamBold
+        title.TextSize = 17
+        title.TextXAlignment = Enum.TextXAlignment.Left
+        title.Parent = titleBar
+
+        local closeBtn = Instance.new("TextButton")
+        closeBtn.Size = UDim2.new(0, 32, 0, 32)
+        closeBtn.Position = UDim2.new(1, -40, 0, 6)
+        closeBtn.BackgroundColor3 = Color3.fromRGB(200, 60, 60)
+        closeBtn.BorderSizePixel = 0
+        closeBtn.Text = "X"
+        closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+        closeBtn.Font = Enum.Font.GothamBold
+        closeBtn.TextSize = 16
+        closeBtn.Parent = titleBar
+        Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+
+        log("UI step 4: modeFrame")
+        local modeFrame = Instance.new("Frame")
+        modeFrame.Size = UDim2.new(1, -24, 0, 40)
+        modeFrame.Position = UDim2.new(0, 12, 0, 52)
+        modeFrame.BackgroundColor3 = Color3.fromRGB(32, 34, 48)
+        modeFrame.BorderSizePixel = 0
+        modeFrame.Parent = main
+        Instance.new("UICorner", modeFrame).CornerRadius = UDim.new(0, 10)
+
+        local simpleBtn = Instance.new("TextButton")
+        simpleBtn.Size = UDim2.new(0.5, -6, 1, -8)
+        simpleBtn.Position = UDim2.new(0, 4, 0, 4)
+        simpleBtn.BackgroundColor3 = Color3.fromRGB(52, 211, 153)
+        simpleBtn.BorderSizePixel = 0
+        simpleBtn.Text = "DON GIAN"
+        simpleBtn.TextColor3 = Color3.fromRGB(24, 26, 36)
+        simpleBtn.Font = Enum.Font.GothamBold
+        simpleBtn.TextSize = 13
+        simpleBtn.Parent = modeFrame
+        Instance.new("UICorner", simpleBtn).CornerRadius = UDim.new(0, 8)
+
+        local advBtn = Instance.new("TextButton")
+        advBtn.Size = UDim2.new(0.5, -6, 1, -8)
+        advBtn.Position = UDim2.new(0.5, 2, 0, 4)
+        advBtn.BackgroundColor3 = Color3.fromRGB(45, 50, 65)
+        advBtn.BorderSizePixel = 0
+        advBtn.Text = "NANG CAO"
+        advBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+        advBtn.Font = Enum.Font.GothamBold
+        advBtn.TextSize = 13
+        advBtn.Parent = modeFrame
+        Instance.new("UICorner", advBtn).CornerRadius = UDim.new(0, 8)
+
+        log("UI step 5: pages")
+        local function makePage(visible)
+            local p = Instance.new("ScrollingFrame")
+            p.Size = UDim2.new(1, -24, 1, -104)
+            p.Position = UDim2.new(0, 12, 0, 100)
+            p.BackgroundTransparency = 1
+            p.BorderSizePixel = 0
+            p.ScrollBarThickness = 4
+            p.CanvasSize = UDim2.new(0, 0, 0, 0)
+            p.Parent = main
+            p.Visible = visible
+            local layout = Instance.new("UIListLayout")
+            layout.Padding = UDim.new(0, 8)
+            layout.SortOrder = Enum.SortOrder.LayoutOrder
+            layout.Parent = p
+            layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+                p.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y + 20)
+            end)
+            return p, layout
+        end
+
+        local simplePage = makePage(true)
+        local advPage = makePage(false)
+
+        local function makeBigBtn(parent, text, desc, onClick)
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(1, 0, 0, 64)
+            btn.BackgroundColor3 = Color3.fromRGB(40, 44, 58)
+            btn.BorderSizePixel = 0
+            btn.Text = ""
+            btn.AutoButtonColor = false
+            btn.Parent = parent
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+
+            local titleL = Instance.new("TextLabel", btn)
+            titleL.Size = UDim2.new(1, -80, 0, 28)
+            titleL.Position = UDim2.new(0, 12, 0, 8)
+            titleL.BackgroundTransparency = 1
+            titleL.Text = text
+            titleL.TextColor3 = Color3.fromRGB(240, 240, 240)
+            titleL.Font = Enum.Font.GothamBold
+            titleL.TextSize = 15
+            titleL.TextXAlignment = Enum.TextXAlignment.Left
+
+            local descL = Instance.new("TextLabel", btn)
+            descL.Size = UDim2.new(1, -80, 0, 20)
+            descL.Position = UDim2.new(0, 12, 0, 36)
+            descL.BackgroundTransparency = 1
+            descL.Text = desc
+            descL.TextColor3 = Color3.fromRGB(160, 165, 180)
+            descL.Font = Enum.Font.Gotham
+            descL.TextSize = 11
+            descL.TextXAlignment = Enum.TextXAlignment.Left
+
+            local stateL = Instance.new("TextLabel", btn)
+            stateL.Size = UDim2.new(0, 56, 0, 28)
+            stateL.Position = UDim2.new(1, -68, 0.5, -14)
+            stateL.BackgroundColor3 = Color3.fromRGB(80, 85, 100)
+            stateL.Text = "TAT"
+            stateL.TextColor3 = Color3.fromRGB(200, 200, 200)
+            stateL.Font = Enum.Font.GothamBold
+            stateL.TextSize = 12
+            Instance.new("UICorner", stateL).CornerRadius = UDim.new(0, 6)
+
+            local active = false
+            btn.MouseButton1Click:Connect(function()
+                active = not active
+                btn.BackgroundColor3 = active and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(40, 44, 58)
+                stateL.BackgroundColor3 = active and Color3.fromRGB(24, 26, 36) or Color3.fromRGB(80, 85, 100)
+                stateL.Text = active and "BAT" or "TAT"
+                stateL.TextColor3 = active and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(200, 200, 200)
+                onClick(active)
+            end)
+        end
+
+        local function makeToggle(parent, text, onChange)
+            local btn = Instance.new("TextButton")
+            btn.Size = UDim2.new(1, 0, 0, 34)
+            btn.BackgroundColor3 = Color3.fromRGB(45, 50, 65)
+            btn.BorderSizePixel = 0
+            btn.Text = text.."  •  TAT"
+            btn.TextColor3 = Color3.fromRGB(240, 240, 240)
+            btn.Font = Enum.Font.Gotham
+            btn.TextSize = 13
+            btn.Parent = parent
+            Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+            local active = false
+            btn.MouseButton1Click:Connect(function()
+                active = not active
+                btn.BackgroundColor3 = active and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(45, 50, 65)
+                btn.Text = text.."  •  "..(active and "BAT" or "TAT")
+                onChange(active)
+            end)
+        end
+
+        local function addHeader(text)
+            local h = Instance.new("TextLabel", advPage)
+            h.Size = UDim2.new(1, 0, 0, 26)
+            h.BackgroundTransparency = 1
+            h.Text = text
+            h.TextColor3 = Color3.fromRGB(245, 175, 45)
+            h.Font = Enum.Font.GothamBold
+            h.TextSize = 13
+            h.TextXAlignment = Enum.TextXAlignment.Left
+        end
+
+        log("UI step 6: buttons")
+        makeBigBtn(simplePage, "Auto Farm Quai Gan", "Quet quai xung quanh ban", function(v) State.AutoNearbyFarm = v end)
+        makeBigBtn(simplePage, "Auto Farm NPC", "Danh quai gan nhat", function(v) State.AutoFarm = v end)
+        makeBigBtn(simplePage, "PVP Aimbot", "Tan cong nguoi choi", function(v) State.PVP.Enabled = v end)
+        makeBigBtn(simplePage, "Noclip", "Di xuyen tuong", function(v) State.Noclip = v end)
+        makeBigBtn(simplePage, "Tu Nhat Trai", "Nhat trai roi", function(v) State.AutoCollectFruit = v end)
+
+        addHeader("BOSS FARM")
+        makeToggle(advPage, "Bat Boss Farm", function(v) State.BossFarm.Enabled = v end)
+        addHeader("FARM")
+        makeToggle(advPage, "Auto Farm", function(v) State.AutoFarm = v end)
+        makeToggle(advPage, "Auto Skills", function(v) State.AutoSkills = v end)
+        makeToggle(advPage, "Auto Farm Quai Gan", function(v) State.AutoNearbyFarm = v end)
+        addHeader("PVP")
+        makeToggle(advPage, "Bat PVP Aimbot", function(v) State.PVP.Enabled = v end)
+        addHeader("PLAYER")
+        makeToggle(advPage, "Noclip", function(v) State.Noclip = v end)
+        addHeader("MISC")
+        makeToggle(advPage, "Tu Nhat Trai", function(v) State.AutoCollectFruit = v end)
+
+        local function switchMode(adv)
+            simplePage.Visible = not adv
+            advPage.Visible = adv
+            simpleBtn.BackgroundColor3 = adv and Color3.fromRGB(45, 50, 65) or Color3.fromRGB(52, 211, 153)
+            simpleBtn.TextColor3 = adv and Color3.fromRGB(220, 220, 220) or Color3.fromRGB(24, 26, 36)
+            advBtn.BackgroundColor3 = adv and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(45, 50, 65)
+            advBtn.TextColor3 = adv and Color3.fromRGB(24, 26, 36) or Color3.fromRGB(220, 220, 220)
+        end
+        simpleBtn.MouseButton1Click:Connect(function() switchMode(false) end)
+        advBtn.MouseButton1Click:Connect(function() switchMode(true) end)
+
+        closeBtn.MouseButton1Click:Connect(function()
+            main.Visible = false
+        end)
+
+        log("UI build DONE")
+    end)
+    if not ok then
+        warn("["..NAME.."] BUILD UI ERROR: "..tostring(err))
+    end
+end
+
+buildUI()
+log("Script ready")
